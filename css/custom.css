@@ -348,3 +348,26 @@ blockquote strong { color: #fc5404; }
 .entry-content th,
 .entry-content td { border: 1px solid #333333; padding: 0.4rem 0.6rem; text-align: left; vertical-align: top; }
 .entry-content th { background-color: #1c1c1c; }
+
+/* Ritmo vertical de los posts en Markdown limpio. Bulma pone a 0 los márgenes
+   de p, h2, pre..., así que sin esto el texto queda pegado a títulos y código.
+   Solo en .prose: los posts con "Layout: legacy" ya separan con <br> y
+   duplicarían el espacio. */
+.entry-content.prose p,
+.entry-content.prose ul,
+.entry-content.prose ol,
+.entry-content.prose table,
+.entry-content.prose .highlight { margin-bottom: 1.25rem; }
+.entry-content.prose li > p { margin-bottom: 0.3rem; }
+.entry-content.prose .highlight { margin-top: 0.25rem; }
+.entry-content.prose h2 {
+  font-size: 1.5rem;
+  font-weight: 700;
+  margin: 2.5rem 0 1rem;
+}
+.entry-content.prose h3 {
+  font-size: 1.2rem;
+  font-weight: 700;
+  margin: 2rem 0 0.75rem;
+}
+.entry-content.prose > :first-child { margin-top: 0; }

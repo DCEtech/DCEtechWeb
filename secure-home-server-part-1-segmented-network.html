@@ -58,7 +58,7 @@
       Tags:<a href="./tag/homelab.html">homelab</a><a href="./tag/openwrt.html">openwrt</a><a href="./tag/raspberry-pi.html">raspberry-pi</a><a href="./tag/network-segmentation.html">network-segmentation</a><a href="./tag/firewall.html">firewall</a><a href="./tag/self-hosting.html">self-hosting</a>    </div>
   </footer><!-- /.post-info -->
   <br>
-  <div class="entry-content">
+  <div class="entry-content prose">
     <p>I have a small server at home. It runs a few Odoo instances in Docker, some demos for clients and a couple of personal tools. Sooner or later I want to publish some of those websites on the Internet, and that raises an uncomfortable question:</p>
 <blockquote>
 <p>If someone breaks into my server through one of those websites... what else can they reach?</p>
@@ -69,7 +69,7 @@
 <h2>The series</h2>
 <ol>
 <li><strong>Network segmentation with a Raspberry Pi and OpenWrt</strong> (this post)</li>
-<li>Hardening the server: SSH keys, UFW, Docker and automatic security patches</li>
+<li><a href="./secure-home-server-part-2-server-hardening.html">Hardening the server: SSH keys, UFW, Docker and automatic security patches</a></li>
 <li>Publishing websites without Cloudflare</li>
 <li>Pentesting: attacking my own setup and publishing the results</li>
 </ol>
@@ -398,7 +398,7 @@ Host server
 <li><strong>Verify with tests</strong>, including the ones that are supposed to fail.</li>
 </ol>
 <h2>What's next</h2>
-<p>In <strong>part 2</strong> I harden the server itself, because the Pi is the wall but the house still needs a lock: SSH with ed25519 keys only, UFW (and why Docker bypasses it), keeping containers bound to <code>127.0.0.1</code>, removing unnecessary services, and automatic security patches.</p>
+<p>In <strong><a href="./secure-home-server-part-2-server-hardening.html">part 2</a></strong> I harden the server itself, because the Pi is the wall but the house still needs a lock: SSH with ed25519 keys only, UFW (and why Docker bypasses it), keeping containers bound to <code>127.0.0.1</code>, removing unnecessary services, and automatic security patches.</p>
 <p>If you're building something similar and get stuck, feel free to get in touch through the contact page.</p>
   </div><!-- /.entry-content -->
 </section>

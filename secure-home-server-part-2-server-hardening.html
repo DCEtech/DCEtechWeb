@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+          <title>DCEtech - Building a Secure Home Server (Part 2): Hardening the Server Itself</title>
+        <link rel="stylesheet" href="./css/custom.css">
+        <link rel="icon" href="./images/logo.gif" type="image">
+        <meta charset="utf-8" />
+        <meta name="generator" content="Pelican" />
+
+
+
+    <meta name="description" content="How I hardened my Ubuntu home server: SSH keys only, a host firewall with UFW, why Docker bypasses it, fewer services and automatic security patches." />
+
+    <meta name="tags" content="homelab" />
+    <meta name="tags" content="ubuntu" />
+    <meta name="tags" content="ssh" />
+    <meta name="tags" content="ufw" />
+    <meta name="tags" content="docker" />
+    <meta name="tags" content="hardening" />
+    <meta name="tags" content="self-hosting" />
+
+</head>
+<body class="article-page">
+  <div class ="container">
+     <header class="header">
+         <h1>
+            <a href=".">
+                <img src="./images/logo.gif" class="is-rounded" width=150px height=150px alt="DCEtech logo">
+            </a>
+            <a href="./">DCEtech</a>
+         </h1>
+     </header>
+     <main>
+       <div class="columns-1">
+           </div>
+           <div class = "column is-7" id = "resumen">
+<section id="content" class="body">
+  <header class="article">
+    <h2 id="entrytitle">
+      <a href="./secure-home-server-part-2-server-hardening.html" rel="bookmark"
+         title="Permalink to Building a Secure Home Server (Part 2): Hardening the Server Itself">Building a Secure Home Server (Part 2): Hardening the Server Itself</a></h2>
+ 
+  </header>
+  <br>
+  <footer class="post-info">
+    <time class="published" datetime="2026-12-04T00:00:00+01:00">
+      04/12/2026
+    </time>
+ <br>
+    <address class="vcard author">
+      By           <a class="url fn" href="./author/daniel.html">Daniel</a>
+    </address>
+ &nbsp
+    <div class="category">
+      Category: <a href="./category/cybersecurity.html">Cybersecurity</a>
+    </div>
+ &nbsp
+    <div class="tags">
+      Tags:<a href="./tag/homelab.html">homelab</a><a href="./tag/ubuntu.html">ubuntu</a><a href="./tag/ssh.html">ssh</a><a href="./tag/ufw.html">ufw</a><a href="./tag/docker.html">docker</a><a href="./tag/hardening.html">hardening</a><a href="./tag/self-hosting.html">self-hosting</a>    </div>
+  </footer><!-- /.post-info -->
+  <br>
+  <div class="entry-content prose">
+    <p>In <a href="./secure-home-server-part-1-segmented-network.html">part 1</a> I put my home server in its own isolated network, behind a Raspberry Pi running OpenWrt as a firewall. The server can reach the Internet, but it can't reach my home network or even manage the Pi itself.</p>
+<p>That protects my <strong>home</strong> from the server. But what protects the <strong>server</strong>?</p>
+<p>If the Pi is ever misconfigured, replaced, or someone plugs a device into the pro network, the server shouldn't be wide open just because it trusted the wall around it. In security this is called <strong>defence in depth</strong>: several independent layers, so that when one fails the others still hold.</p>
+<p>The analogy I've been using: the Pi is the castle wall. Now the house needs its own lock.</p>
+<h2>The series</h2>
+<ol>
+<li><a href="./secure-home-server-part-1-segmented-network.html">Network segmentation with a Raspberry Pi and OpenWrt</a></li>
+<li><strong>Hardening the server</strong> (this post)</li>
+<li>Publishing websites without Cloudflare</li>
+<li>Pentesting: attacking my own setup and publishing the results</li>
+</ol>
+<h2>What's on the server</h2>
+<p>An Ubuntu 24.04 LTS machine running:</p>
+<ul>
+<li>Two <strong>Odoo</strong> instances in Docker (client demos), each with its own PostgreSQL container.</li>
+<li>A native <strong>Odoo 19</strong> instance as a systemd service, with a native PostgreSQL. It holds personal data, which makes it the most sensitive thing on the machine.</li>
+<li><strong>Tailscale</strong>, to show demos from my laptop.</li>
+<li>It doubles as a development machine (VS Code Remote).</li>
+</ul>
+<p>So it's a real-world, slightly messy server, not a clean lab VM. That's exactly why it's worth hardening.</p>
+<p>Further down the road I plan to manage the whole infrastructure with <strong>Kubernetes</strong>. For now it's Docker Compose and systemd, but that doesn't change this post: whatever runs the containers, the machine underneath still has to be hardened.</p>
+<h2>Step 1: Inventory, know what's listening</h2>
+<p>You can't protect what you don't know about. The first step is a list of every service waiting for connections, and <strong>on which address</strong>:</p>
+<div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>ss<span class="w"> </span>-tulpn
+</code></pre></div>
+
+<p>(<code>-t</code> TCP, <code>-u</code> UDP, <code>-l</code> only listening sockets, <code>-p</code> show the process, <code>-n</code> numeric ports.)</p>
+<p>How to read the "Local Address" column:</p>
+<table>
+<thead>
+<tr>
+<th>Address</th>
+<th>Meaning</th>
+<th>Risk</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>127.0.0.1:X</code> or <code>[::1]:X</code></td>
+<td>Only reachable <strong>from the server itself</strong></td>
+<td>✅ Safe</td>
+</tr>
+<tr>
+<td><code>127.0.0.53:53</code></td>
+<td>Ubuntu's local DNS resolver</td>
+<td>✅ Normal</td>
+</tr>
+<tr>
+<td><code>100.x.x.x:X</code></td>
+<td>Only reachable through Tailscale</td>
+<td>⚠️ Reachable from your tailnet</td>
+</tr>
+<tr>
+<td><code>0.0.0.0:X</code>, <code>[::]:X</code>, <code>*:X</code></td>
+<td>Reachable <strong>from any network</strong></td>
+<td>⚠️ Exposed, review it</td>
+</tr>
+</tbody>
+</table>
+<p>And for Docker specifically:</p>
+<div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>docker<span class="w"> </span>ps<span class="w"> </span>--format<span class="w"> </span><span class="s1">&#39;table {{.Names}}\t{{.Ports}}&#39;</span>
+</code></pre></div>
+
+<p>What I found:</p>
+<ul>
+<li>✅ Both Odoo containers published on <code>127.0.0.1</code> only (<code>127.0.0.1:8169-&gt;8069/tcp</code>). Their databases weren't published at all.</li>
+<li>✅ The native Odoo and its PostgreSQL also bound to <code>127.0.0.1</code>.</li>
+<li>⚠️ <code>sshd</code> on <code>0.0.0.0:22</code>: needed, but should be restricted.</li>
+<li>⚠️ <code>avahi-daemon</code> on <code>0.0.0.0:5353</code>: not needed (more below).</li>
+<li><code>cupsd</code> (printing) on localhost: harmless, but useless on a server.</li>
+<li>A leftover container named <code>...-odoo-run-...</code>, created by a <code>docker compose run</code> and never removed.</li>
+<li>❌ <strong>UFW inactive.</strong> No host firewall at all.</li>
+<li>Nothing on ports 80/443 yet: the reverse proxy comes in part 3.</li>
+</ul>
+<h2>Step 2: Why Docker must listen on 127.0.0.1 (and why UFW won't save you)</h2>
+<p>This is the most important concept in this post, and the one that surprises most people.</p>
+<p>When Docker publishes a port (<code>-p 8069:8069</code> or <code>ports:</code> in Compose), it creates its <strong>own iptables rules</strong> to route traffic into the container. Those rules are evaluated <strong>before</strong> UFW's rules. The result: if you publish a container as <code>8069:8069</code> (which means <code>0.0.0.0:8069</code>), it is reachable from the network <strong>even if UFW says "deny"</strong>. UFW never sees that traffic.</p>
+<p>The fix is simple and costs nothing: always bind published ports to localhost, and let a reverse proxy on the host be the only thing facing the network.</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># docker-compose.yml</span>
+<span class="nt">services</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">odoo</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">ports</span><span class="p">:</span>
+<span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="s">&quot;127.0.0.1:8169:8069&quot;</span><span class="w">   </span><span class="c1"># ✅ only reachable from the host</span>
+<span class="w">      </span><span class="c1"># - &quot;8169:8069&quot;           # ❌ reachable from the network, bypassing UFW</span>
+</code></pre></div>
+
+<p>Databases shouldn't be published at all; the app container reaches them over Docker's internal network.</p>
+<h2>Step 3: Updates and a reboot</h2>
+<div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>apt<span class="w"> </span>update
+sudo<span class="w"> </span>apt<span class="w"> </span>upgrade
+sudo<span class="w"> </span>reboot
+</code></pre></div>
+
+<p>After the reboot I confirmed that everything starts on its own: all containers <code>Up</code> and <code>healthy</code>, and the native Odoo and PostgreSQL services <code>active</code> (<code>systemctl is-active &lt;service&gt;</code>). This check matters more than it seems: later I'll enable automatic reboots, and that's only safe if every service comes back without help. The leftover <code>docker compose run</code> container was no longer running, because those containers have no restart policy (it still shows up in <code>docker ps -a</code> until you remove it with <code>docker rm</code>).</p>
+<h2>Step 4: Remove what you don't use</h2>
+<p>Every running service is code that can have vulnerabilities and has to be kept updated. <strong>What isn't running can't be attacked.</strong></p>
+<table>
+<thead>
+<tr>
+<th>Service</th>
+<th>What it does</th>
+<th>Why it goes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>avahi-daemon</code></td>
+<td>Announces the machine on the local network ("I'm here, I offer these services")</td>
+<td>A server doesn't need to introduce itself; it only gives information to whoever is listening.</td>
+</tr>
+<tr>
+<td><code>cups</code></td>
+<td>Printing</td>
+<td>The server will never print anything.</td>
+</tr>
+</tbody>
+</table>
+<div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>systemctl<span class="w"> </span>disable<span class="w"> </span>--now<span class="w"> </span>avahi-daemon.service<span class="w"> </span>avahi-daemon.socket
+sudo<span class="w"> </span>systemctl<span class="w"> </span>disable<span class="w"> </span>--now<span class="w"> </span>cups.service<span class="w"> </span>cups.socket<span class="w"> </span>cups-browsed.service
+</code></pre></div>
+
+<p><code>disable</code> stops it from starting at boot; <code>--now</code> also stops it immediately. Disabling the <strong><code>.socket</code></strong> units matters: with socket activation, systemd can wake a stopped service as soon as someone connects to its port. CUPS also has a <strong><code>.path</code></strong> unit, which wakes it when a file appears in its spool directory.</p>
+<p>Check that they're really gone:</p>
+<div class="highlight"><pre><span></span><code>systemctl<span class="w"> </span>is-active<span class="w"> </span>avahi-daemon.socket<span class="w"> </span>cups.socket<span class="w"> </span>cups.path<span class="w">   </span><span class="c1"># inactive x3</span>
+sudo<span class="w"> </span>ss<span class="w"> </span>-tulpn<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>-E<span class="w"> </span><span class="s1">&#39;avahi|cups&#39;</span><span class="w">                            </span><span class="c1"># no output</span>
+</code></pre></div>
+
+<h2>Step 5: SSH with keys only</h2>
+<p>Passwords can be guessed; bots on the Internet do it all day, millions of attempts. An ed25519 key, in practice, can't be.</p>
+<h3>One key per machine, with a passphrase</h3>
+<div class="highlight"><pre><span></span><code>ssh-keygen<span class="w"> </span>-t<span class="w"> </span>ed25519<span class="w"> </span>-C<span class="w"> </span><span class="s2">&quot;admin-server&quot;</span><span class="w"> </span>-f<span class="w"> </span>~/.ssh/id_ed25519_server
+ssh-copy-id<span class="w"> </span>-i<span class="w"> </span>~/.ssh/id_ed25519_server.pub<span class="w"> </span>server
+</code></pre></div>
+
+<p>Two decisions here:</p>
+<ul>
+<li><strong>One key per machine.</strong> The Pi has its own key and the server has another. If one is ever compromised, it doesn't open every door.</li>
+<li><strong>A passphrase on every key.</strong> My first keys had none, which meant anyone who copied the key file (malware, a stolen laptop, a lost backup) had instant access. With a passphrase the file alone is useless, and Ubuntu's keyring asks for it only once per session. You can add one to an existing key without regenerating it:</li>
+</ul>
+<div class="highlight"><pre><span></span><code>ssh-keygen<span class="w"> </span>-p<span class="w"> </span>-f<span class="w"> </span>~/.ssh/id_ed25519_server
+</code></pre></div>
+
+<p>Since the server lives behind the Pi, I reach it with <code>ProxyJump</code> (explained in part 1). For the server, every SSH connection comes <strong>from the Pi's address</strong>, which is useful for the firewall later.</p>
+<h3>Disabling password login, and the cloud-init trap</h3>
+<p>Ubuntu 24.04 reads <code>/etc/ssh/sshd_config</code> <strong>plus</strong> every file in <code>/etc/ssh/sshd_config.d/</code>. The catch: when an option appears more than once, <strong>the first value read wins</strong>, and files are read in alphabetical order. Many installations ship a <code>50-cloud-init.conf</code> that sets <code>PasswordAuthentication yes</code>. If you create your own file with a name that sorts after it, your setting is silently ignored.</p>
+<p>So the file starts with <code>00-</code>:</p>
+<div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>nano<span class="w"> </span>/etc/ssh/sshd_config.d/00-hardening.conf
+</code></pre></div>
+
+<div class="highlight"><pre><span></span><code># SSH hardening - key-only access
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+PubkeyAuthentication yes
+</code></pre></div>
+
+<p><code>KbdInteractiveAuthentication</code> closes a second path that can also ask for a password. <code>PermitRootLogin no</code> means you log in as your user and use <code>sudo</code>.</p>
+<p>Never restart SSH blindly. First check the syntax, then check the <strong>effective</strong> values:</p>
+<div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>sshd<span class="w"> </span>-t<span class="w">                                                          </span><span class="c1"># no output = OK</span>
+sudo<span class="w"> </span>sshd<span class="w"> </span>-T<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>-E<span class="w"> </span><span class="s1">&#39;passwordauthentication|kbdinteractive|permitrootlogin&#39;</span>
+sudo<span class="w"> </span>systemctl<span class="w"> </span>restart<span class="w"> </span>ssh
+</code></pre></div>
+
+<p>Then test from a <strong>second terminal</strong>, keeping the current session open in case you need to undo:</p>
+<div class="highlight"><pre><span></span><code>ssh<span class="w"> </span>server<span class="w">                                   </span><span class="c1"># must work (key)</span>
+ssh<span class="w"> </span>-o<span class="w"> </span><span class="nv">PubkeyAuthentication</span><span class="o">=</span>no<span class="w"> </span>server<span class="w">        </span><span class="c1"># must fail: Permission denied (publickey)</span>
+</code></pre></div>
+
+<p>The second command simulates an attacker without your key. <code>Permission denied (publickey)</code> means the server doesn't even offer password authentication anymore.</p>
+<h2>Step 6: A host firewall with UFW</h2>
+<p>The Pi already filters everything, so why a second firewall? Because the server should be safe <strong>on its own</strong>. If the Pi is replaced, misconfigured, or something else gets plugged into the pro network, the server keeps protecting itself.</p>
+<p>Rules: deny everything incoming, allow everything outgoing, and open only four things:</p>
+<div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>ufw<span class="w"> </span>default<span class="w"> </span>deny<span class="w"> </span>incoming
+sudo<span class="w"> </span>ufw<span class="w"> </span>default<span class="w"> </span>allow<span class="w"> </span>outgoing
+sudo<span class="w"> </span>ufw<span class="w"> </span>allow<span class="w"> </span>from<span class="w"> </span><span class="m">10</span>.10.10.1<span class="w"> </span>to<span class="w"> </span>any<span class="w"> </span>port<span class="w"> </span><span class="m">22</span><span class="w"> </span>proto<span class="w"> </span>tcp<span class="w"> </span>comment<span class="w"> </span><span class="s1">&#39;SSH via Pi&#39;</span>
+sudo<span class="w"> </span>ufw<span class="w"> </span>allow<span class="w"> </span><span class="k">in</span><span class="w"> </span>on<span class="w"> </span>tailscale0<span class="w"> </span>comment<span class="w"> </span><span class="s1">&#39;Tailscale&#39;</span>
+sudo<span class="w"> </span>ufw<span class="w"> </span>allow<span class="w"> </span><span class="m">80</span>/tcp<span class="w"> </span>comment<span class="w"> </span><span class="s1">&#39;HTTP&#39;</span>
+sudo<span class="w"> </span>ufw<span class="w"> </span>allow<span class="w"> </span><span class="m">443</span>/tcp<span class="w"> </span>comment<span class="w"> </span><span class="s1">&#39;HTTPS&#39;</span>
+sudo<span class="w"> </span>ufw<span class="w"> </span>show<span class="w"> </span>added<span class="w">     </span><span class="c1"># review BEFORE enabling</span>
+</code></pre></div>
+
+<table>
+<thead>
+<tr>
+<th>Rule</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SSH only from <code>10.10.10.1</code></td>
+<td>My <code>ProxyJump</code> goes through the Pi, so for the server every legitimate SSH connection comes from the Pi. Nobody else can even try.</td>
+</tr>
+<tr>
+<td>Everything on <code>tailscale0</code></td>
+<td>My private tailnet (server and laptop), for demos and as an emergency access path.</td>
+</tr>
+<tr>
+<td>80 and 443</td>
+<td>For the reverse proxy and the public websites (part 3).</td>
+</tr>
+</tbody>
+</table>
+<div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>ufw<span class="w"> </span><span class="nb">enable</span>
+sudo<span class="w"> </span>ufw<span class="w"> </span>status<span class="w"> </span>verbose
+</code></pre></div>
+
+<p><code>ufw enable</code> warns that it may disrupt existing SSH connections. Mine survived, because it came from the allowed address, but <strong>keep a second session open</strong> until you've tested a new login. If it fails, <code>sudo ufw disable</code> from the open session undoes everything.</p>
+<p>Note the line <code>deny (routed)</code> in the status output: the server doesn't forward traffic between networks. It's not a router, and it shouldn't act like one.</p>
+<h2>Step 7: Automatic security patches</h2>
+<p>The most common way into a server isn't a clever zero-day; it's a known vulnerability that was never patched. Ubuntu's <code>unattended-upgrades</code> is usually installed and enabled by default, and it's more conservative than people think:</p>
+<table>
+<thead>
+<tr>
+<th>Installs automatically</th>
+<th>Never touches</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Security patches from Ubuntu's official security channel (<code>noble-security</code>)</td>
+<td>Release upgrades (24.04 → 26.04)</td>
+</tr>
+<tr>
+<td></td>
+<td>Regular non-security updates</td>
+</tr>
+<tr>
+<td></td>
+<td>Docker images, your app code</td>
+</tr>
+<tr>
+<td></td>
+<td>Third-party repositories (unless you add them)</td>
+</tr>
+</tbody>
+</table>
+<p>I checked that it was enabled (<code>/etc/apt/apt.conf.d/20auto-upgrades</code> should contain two lines set to <code>"1"</code>) and added my own config file instead of editing the default one, so package updates never overwrite it:</p>
+<div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>nano<span class="w"> </span>/etc/apt/apt.conf.d/52unattended-upgrades-local
+</code></pre></div>
+
+<div class="highlight"><pre><span></span><code>// Reboot automatically only if a patch requires it
+Unattended-Upgrade::Automatic-Reboot &quot;true&quot;;
+Unattended-Upgrade::Automatic-Reboot-Time &quot;03:00&quot;;
+Unattended-Upgrade::Automatic-Reboot-WithUsers &quot;true&quot;;
+Unattended-Upgrade::Remove-Unused-Kernel-Packages &quot;true&quot;;
+</code></pre></div>
+
+<p>About the reboot: some patches, especially kernel ones, only take full effect after a reboot. I chose an automatic reboot at 03:00, and <strong>only when a patch requires it</strong>, not every night. I could choose that safely because I had already verified that every service comes back on its own after a reboot. <code>WithUsers "true"</code> is already the default, but I set it explicitly: if it were <code>"false"</code>, an editor left connected overnight would block the reboot forever.</p>
+<p>A dry run confirms the configuration is valid without installing anything:</p>
+<div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>unattended-upgrade<span class="w"> </span>--dry-run<span class="w"> </span>--debug<span class="w"> </span><span class="m">2</span>&gt;<span class="p">&amp;</span><span class="m">1</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>tail<span class="w"> </span>-15
+</code></pre></div>
+
+<p>In my case it listed pending updates from <code>noble-updates</code> and <strong>skipped them</strong>, because they weren't security updates. That's exactly the conservative behaviour you want.</p>
+<h2>Before and after</h2>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Before</th>
+<th>After</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SSH</td>
+<td>Password, from any network</td>
+<td>Key + passphrase, only from the Pi</td>
+</tr>
+<tr>
+<td>Host firewall</td>
+<td>None</td>
+<td>UFW: SSH (Pi), Tailscale, 80/443</td>
+</tr>
+<tr>
+<td>Extra services</td>
+<td>avahi, cups</td>
+<td>Disabled</td>
+</tr>
+<tr>
+<td>Docker exposure</td>
+<td>Already bound to 127.0.0.1 ✅</td>
+<td>Verified and documented</td>
+</tr>
+<tr>
+<td>Patches</td>
+<td>Manual, pending</td>
+<td>Automatic security patches, 03:00 reboot if needed</td>
+</tr>
+</tbody>
+</table>
+<h2>What's still on my list</h2>
+<p>To be honest about what isn't done yet:</p>
+<ul>
+<li><strong>Tailscale and segmentation.</strong> Tailscale creates an encrypted tunnel that <strong>doesn't pass through the Pi's firewall</strong>. If my home PC were on the same tailnet as the server, a compromised server could reach my PC through it and skip all the isolation from part 1. For now only the server and my laptop are on it, and I'll lock it down with Tailscale ACLs.</li>
+<li><strong>Least privilege per service.</strong> Each exposed app should run as its own unprivileged user, inside a systemd sandbox. I did this when I rebuilt the sensitive Odoo instance, and I'll show it in part 3.</li>
+<li><strong>Active defence</strong> (CrowdSec or Fail2Ban) once the websites are public.</li>
+<li><strong>Off-site backups</strong>, especially for the most sensitive database.</li>
+<li>Removing the desktop packages this server still has, which are just more code to patch.</li>
+</ul>
+<h2>Lessons learned</h2>
+<ol>
+<li><strong>Inventory first.</strong> <code>ss -tulpn</code> and <code>docker ps</code> before touching anything.</li>
+<li><strong>Docker bypasses UFW.</strong> Bind published ports to <code>127.0.0.1</code>, always.</li>
+<li><strong>Disable what you don't use, including its <code>.socket</code> and <code>.path</code> units.</strong></li>
+<li><strong>Config precedence matters.</strong> <code>00-</code> beats <code>50-cloud-init.conf</code> in <code>sshd_config.d</code>.</li>
+<li><strong>Keep a session open</strong> while changing SSH or the firewall, and test from a second one.</li>
+<li><strong>Defence in depth.</strong> The network firewall and the host firewall each have to stand on their own.</li>
+</ol>
+<h2>What's next</h2>
+<p>In <strong>part 3</strong> the websites finally go public: Caddy as a reverse proxy with automatic HTTPS, a home-made dynamic DNS updater, CAA records, and how to publish a sensitive app with extra layers in front of it, all <strong>without Cloudflare's proxy</strong>, which in Spain can get your site blocked during football matches.</p>
+  </div><!-- /.entry-content -->
+</section>
+           </div>
+       </div>
+     </main>
+     <footer class ="footer">
+         <address id="about" class="vcard body">
+              Proudly powered by <a href="https://getpelican.com/">Pelican</a>,
+              which takes great advantage of <a href="https://www.python.org/">Python</a>.
+         </address><!-- /#about -->
+     </footer><!-- /#contentinfo -->
+  </div>
+</body>
+</html>
