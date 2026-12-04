@@ -20,7 +20,7 @@ I'm a developer, not a network engineer, so I'll explain every concept the way I
 ## The series
 
 1. **Network segmentation with a Raspberry Pi and OpenWrt** (this post)
-2. Hardening the server: SSH keys, UFW, Docker and automatic security patches
+2. [Hardening the server: SSH keys, UFW, Docker and automatic security patches]({filename}secure-home-server-part-2-server-hardening.md)
 3. Publishing websites without Cloudflare
 4. Pentesting: attacking my own setup and publishing the results
 
@@ -353,6 +353,6 @@ In part 4 I'll do this formally from three positions (from the Internet, from a 
 
 ## What's next
 
-In **part 2** I harden the server itself, because the Pi is the wall but the house still needs a lock: SSH with ed25519 keys only, UFW (and why Docker bypasses it), keeping containers bound to `127.0.0.1`, removing unnecessary services, and automatic security patches.
+In **[part 2]({filename}secure-home-server-part-2-server-hardening.md)** I harden the server itself, because the Pi is the wall but the house still needs a lock: SSH with ed25519 keys only, UFW (and why Docker bypasses it), keeping containers bound to `127.0.0.1`, removing unnecessary services, and automatic security patches.
 
 If you're building something similar and get stuck, feel free to get in touch through the contact page.
