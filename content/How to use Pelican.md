@@ -4,6 +4,7 @@ Category: WebDevelopment
 Tags: pelican, python, blog, web
 Description: How to use Pelican: write articles in Markdown, pick a community theme and customize it to build your own static website with Python.
 Author: Daniel
+Layout: legacy
 
 <br>
 
