@@ -59,7 +59,9 @@
     {% endif %}
   </footer><!-- /.post-info -->
   <br>
-  <div class="entry-content">
+  {# "prose" da márgenes a párrafos, títulos y bloques de código (ver custom.css).
+     Los posts antiguos, que separan con <br>, llevan "Layout: legacy" y no la usan. #}
+  <div class="entry-content{% if article.layout != 'legacy' %} prose{% endif %}">
     {{ article.content }}
   </div><!-- /.entry-content -->
 </section>

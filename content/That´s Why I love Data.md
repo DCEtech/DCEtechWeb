@@ -5,6 +5,7 @@ Category: Data
 Tags: dataAnalysis, dataVisualization, f1, blog
 Description: Analyzing F1 telemetry with Python, FastF1 and Matplotlib: comparing Piastri and Leclerc's lap times and the telemetry of the overtake lap.
 Author: Daniel
+Layout: legacy
 
 <br>
 
