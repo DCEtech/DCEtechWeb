@@ -97,7 +97,7 @@ This is my personal view, and you should read it with the disclaimer at the top 
 
 **The $42,000 area has held twice.** In less than 24 hours, the price went below $42,000 twice, and both times buyers pushed it back above $44,000. Two fast rebounds from the same level suggest that there is real demand there, although a level holding twice is no guarantee that it will hold a third time.
 
-**A bullish divergence is forming on the weekly chart.** The price is making lower lows, but the momentum indicator (RSI) is making higher lows. In simple words: the price keeps falling, but each fall has less strength behind it. On a weekly timeframe this is a long-term signal, and it is one of the patterns I watch to look for the end of a bear market.
+**A bullish divergence is forming on the weekly chart.** The price is making lower lows, but the momentum histogram of the **Squeeze Momentum Indicator** (LazyBear's script on TradingView) is making higher lows. In simple words: the price keeps falling, but each fall has less strength behind it. On a weekly timeframe this is a long-term signal, and it is one of the patterns I watch to look for the end of a bear market.
 
 ![Weekly BTC/USD chart: price making lower lows while the momentum indicator makes higher lows]({static}/images/btc-weekly-divergence.png)
 
