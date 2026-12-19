@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+          <title>DCEtech - Building a Secure Home Server (Part 3): Publishing Without Cloudflare</title>
+        <link rel="stylesheet" href="./css/custom.css">
+        <link rel="icon" href="./images/logo.gif" type="image">
+        <meta charset="utf-8" />
+        <meta name="generator" content="Pelican" />
+
+
+
+    <meta name="description" content="Publishing several sites from one home server without Cloudflare's proxy: CG-NAT, a DMZ, Caddy, a home-made dynamic DNS updater and CAA records." />
+
+    <meta name="tags" content="homelab" />
+    <meta name="tags" content="caddy" />
+    <meta name="tags" content="docker" />
+    <meta name="tags" content="dns" />
+    <meta name="tags" content="ddns" />
+    <meta name="tags" content="caa" />
+    <meta name="tags" content="odoo" />
+    <meta name="tags" content="systemd" />
+    <meta name="tags" content="self-hosting" />
+
+</head>
+<body class="article-page">
+  <div class ="container">
+     <header class="header">
+         <h1>
+            <a href=".">
+                <img src="./images/logo.gif" class="is-rounded" width=150px height=150px alt="DCEtech logo">
+            </a>
+            <a href="./">DCEtech</a>
+         </h1>
+     </header>
+     <main>
+       <div class="columns-1">
+           </div>
+           <div class = "column is-7" id = "resumen">
+<section id="content" class="body">
+  <header class="article">
+    <h2 id="entrytitle">
+      <a href="./secure-home-server-part-3-publishing-without-cloudflare.html" rel="bookmark"
+         title="Permalink to Building a Secure Home Server (Part 3): Publishing Without Cloudflare">Building a Secure Home Server (Part 3): Publishing Without Cloudflare</a></h2>
+ 
+  </header>
+  <br>
+  <footer class="post-info">
+    <time class="published" datetime="2026-12-08T00:00:00+01:00">
+      08/12/2026
+    </time>
+ <br>
+    <address class="vcard author">
+      By           <a class="url fn" href="./author/daniel.html">Daniel</a>
+    </address>
+ &nbsp
+    <div class="category">
+      Category: <a href="./category/cybersecurity.html">Cybersecurity</a>
+    </div>
+ &nbsp
+    <div class="tags">
+      Tags:<a href="./tag/homelab.html">homelab</a><a href="./tag/caddy.html">caddy</a><a href="./tag/docker.html">docker</a><a href="./tag/dns.html">dns</a><a href="./tag/ddns.html">ddns</a><a href="./tag/caa.html">caa</a><a href="./tag/odoo.html">odoo</a><a href="./tag/systemd.html">systemd</a><a href="./tag/self-hosting.html">self-hosting</a>    </div>
+  </footer><!-- /.post-info -->
+  <br>
+  <div class="entry-content prose">
+    <p>In <a href="./secure-home-server-part-1-segmented-network.html">part 1</a> I isolated my home server behind a Raspberry Pi running OpenWrt. In <a href="./secure-home-server-part-2-server-hardening.html">part 2</a> I hardened the server itself. Until now, though, nothing on it was reachable from the Internet.</p>
+<p>This post is about opening that door, and only that door. The server hosts two very different things. On the Docker side, the setup from part 2 was the test bench for what it is now: an environment ready to run several instances, starting with a <strong>business website and its ERP</strong>. On the native side, a <strong>private</strong> Odoo instance. All of them have to go out through the same door without mixing. The constraints were:</p>
+<ul>
+<li><strong>No Cloudflare proxy and no Cloudflare Tunnel.</strong> I explain why below.</li>
+<li><strong>One entry point:</strong> router → Pi → reverse proxy → apps. Nothing else facing the Internet.</li>
+<li><strong>Business and personal never mix:</strong> separate domains, DNS providers, instances and databases.</li>
+<li><strong>Nothing half-finished online.</strong> A site only goes live once its protection is complete.</li>
+</ul>
+<p>The first site I published was the most protected one, the private Odoo: if the recipe holds for that, it holds for the rest.</p>
+<h2>The big picture</h2>
+<div class="highlight"><pre><span></span><code>                        [ Internet ]
+                              |
+            +-----------------+-------------------+
+            |                                     |
+  www.personal.example                    business.example
+  (the blog)                              app.personal.example
+            |                                     |
+            v                                     v
+  GitHub Pages                            my home IP
+  (never enters my network)                       |
+                                          ISP router (DMZ)
+                                                  |
+                                          Pi (only 80/443)
+                                                  |
+                                          server: UFW -&gt; Caddy
+                                                  |
+                                  +---------------+---------------+
+                                  |                               |
+                                  v                               v
+                          business.example              app.personal.example
+                          Odoo in Docker                native Odoo (systemd)
+                          127.0.0.1:8169                127.0.0.1:8069
+                          own PostgreSQL                own PostgreSQL
+</code></pre></div>
+
+<p>There are two separate paths. The blog lives on GitHub Pages and never enters my network: fewer things pointing home, fewer things to defend. Only the two Odoo sites come to my house, through a single door.</p>
+<p>Both domains use plain DNS with no proxy in front: the business one at its own provider, and the personal one at Cloudflare, as DNS only.</p>
+<h2>The series</h2>
+<ol>
+<li><a href="./secure-home-server-part-1-segmented-network.html">Network segmentation with a Raspberry Pi and OpenWrt</a></li>
+<li><a href="./secure-home-server-part-2-server-hardening.html">Hardening the server</a></li>
+<li><strong>Publishing without Cloudflare</strong> (this post)</li>
+<li>Pentesting: attacking my own setup and publishing the results (coming soon)</li>
+</ol>
+<h2>Why not Cloudflare's proxy?</h2>
+<p>The usual advice is "put it behind Cloudflare": the proxy (orange cloud) hides your IP and absorbs attacks, and Cloudflare Tunnel doesn't even need open ports.</p>
+<p>In Spain there's a catch. A court order lets LaLiga have Internet providers block IPs used for illegal football streams. Cloudflare's IPs are shared by thousands of sites, so during matches <strong>perfectly legal websites behind Cloudflare become unreachable</strong>. I don't want my sites going down every weekend.</p>
+<p>So Cloudflare is only my <strong>DNS provider</strong>, with the proxy off (grey cloud): answers point straight to my IP, and traffic never passes through Cloudflare. The price is real: my home IP is public, and nobody absorbs attacks for me.</p>
+<h2>Step 1: Do you even have a public IP? (CG-NAT)</h2>
+<p>Many providers put several customers behind one public IP (<strong>CG-NAT</strong>). If you're behind it, no port forwarding will help: connections die at your provider, before reaching your router. Compare the WAN IP your router shows with the one the Internet sees:</p>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-4<span class="w"> </span>ifconfig.me<span class="w">    </span><span class="c1"># -4: force IPv4</span>
+</code></pre></div>
+
+<table>
+<thead>
+<tr>
+<th>Router WAN IP</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Same as <code>ifconfig.me</code></td>
+<td>✅ You have your own public IP</td>
+</tr>
+<tr>
+<td>Starts with <code>100.64</code>–<code>100.127</code> (the <code>100.64.0.0/10</code> range)</td>
+<td>❌ CG-NAT</td>
+</tr>
+<tr>
+<td>Different, and private (<code>10.x</code>, <code>192.168.x</code>)</td>
+<td>There's another router in front of yours</td>
+</tr>
+</tbody>
+</table>
+<p>Mine started with <code>100.</code>. I asked my provider to take me out of CG-NAT, and the next day I had a real public IPv4. I assumed it was static. It wasn't, and that comes back later.</p>
+<h2>Step 2: The ISP router that wouldn't forward ports</h2>
+<p>The plan: forward 80/443 from the ISP router to the Pi, and from the Pi to the server. But the router's own admin panel used those ports, and even after moving it to 8080/8443 the firmware refused to forward them. My provider simply reserves them.</p>
+<p>The way out was the router's <strong>DMZ</strong> option: send <strong>all</strong> unsolicited incoming traffic to one host, the Pi. On a normal PC that would be scary. Here the DMZ host is a <strong>firewall</strong> whose WAN zone rejects everything except 80/443 (forwarded to the server) and SSH from my admin PC's home address, which Internet traffic can never come from. The ISP router just passes everything along, and the Pi decides.</p>
+<p>The first test was sobering: I opened port 80 with a throwaway listener, and <strong>within about two minutes</strong> scanners were knocking. Anything you publish has to be protected from the first second.</p>
+<h3>Is the DMZ really safe? Check from outside</h3>
+<p>"The router forwards everything to the Pi" is what the settings say. What an attacker sees is a different question, and ISP routers sometimes keep ports of their own open (remote management, VoIP) that never show up in their admin panel. So I scanned my own IP <strong>from outside</strong>, with my PC tethered to my phone's mobile data:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">IP</span><span class="o">=</span><span class="k">$(</span>dig<span class="w"> </span>+short<span class="w"> </span>app.example.com<span class="w"> </span>@&lt;your-zone&gt;.ns.cloudflare.com<span class="k">)</span>
+sudo<span class="w"> </span>nmap<span class="w"> </span>-Pn<span class="w"> </span>-sS<span class="w"> </span>--top-ports<span class="w"> </span><span class="m">1000</span><span class="w"> </span>-T4<span class="w"> </span>--reason<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$IP</span><span class="s2">&quot;</span><span class="w"> </span><span class="m">2</span>&gt;/dev/null<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>-E<span class="w"> </span><span class="s1">&#39;^[0-9]+/tcp|Not shown&#39;</span>
+</code></pre></div>
+
+<p>(<code>-Pn</code>: don't ping first; <code>-sS</code>: SYN scan, the classic attacker's scan; <code>--reason</code>: say why each port got its state. The IP stays in a variable, and <code>2&gt;/dev/null</code> plus the <code>grep</code> keep it out of the output, which matters if you're going to paste it anywhere.)</p>
+<p>Twice, the same answer: <strong>only 80 and 443 open</strong>. Everything else was <code>closed</code> (the Pi actively rejecting), except a handful of <code>filtered</code> ports like 25 and 445, which mobile carriers commonly block on their side. Then, in the router itself: no port-forwarding rules, no port triggering, <strong>UPnP off</strong> (otherwise any device at home could open ports on its own), no remote management, and no IPv6 on the line, so nothing at home gets a public address that bypasses the Pi.</p>
+<h2>Step 3: Neutral names (Certificate Transparency)</h2>
+<p><strong>Every public TLS certificate is published in Certificate Transparency logs</strong>, searchable on sites like crt.sh, and scanners watch them for new targets. Get a certificate for <code>intranet.example.com</code> and the world knows that name exists. So my app lives at something neutral like <code>app.example.com</code>. It's not security, just not advertising.</p>
+<h2>Step 4: The app, with least privilege</h2>
+<p>The private app is a native Odoo installation, rebuilt from scratch with one idea: <strong>if it's ever compromised, the attacker should get as little as possible</strong>.</p>
+<table>
+<thead>
+<tr>
+<th>Piece</th>
+<th>Decision</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>System user</td>
+<td>Its own user, <code>nologin</code>, no home, no sudo</td>
+<td>A compromised Odoo can't become my admin user</td>
+</tr>
+<tr>
+<td>Code (<code>/opt/...</code>)</td>
+<td>Owned by my user; the service can only <strong>read</strong> it</td>
+<td>The app can't modify its own code</td>
+</tr>
+<tr>
+<td>Data (<code>/var/lib/...</code>)</td>
+<td><code>750</code>, owned by the service user</td>
+<td>The only place the service can write</td>
+</tr>
+<tr>
+<td>Config (<code>/etc/odoo/...conf</code>)</td>
+<td><code>640 root:&lt;service user&gt;</code></td>
+<td>It can read its config but not change it</td>
+</tr>
+<tr>
+<td>PostgreSQL</td>
+<td>A role with the same name, no privileges, <strong><code>peer</code></strong> authentication</td>
+<td>No database password exists, so none can leak</td>
+</tr>
+<tr>
+<td>Network</td>
+<td>Listens on <code>127.0.0.1:8069</code> only</td>
+<td>Only the reverse proxy can reach it</td>
+</tr>
+</tbody>
+</table>
+<p>The Odoo settings that matter when it sits behind a proxy:</p>
+<div class="highlight"><pre><span></span><code><span class="k">[options]</span>
+<span class="c1">; Unix socket + peer authentication: no host, no port, no password</span>
+<span class="na">db_host</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">False</span>
+<span class="na">db_port</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">False</span>
+<span class="na">db_user</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">odoo-app</span>
+<span class="na">db_password</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">False</span>
+
+<span class="c1">; One database, and nobody can list or pick another one</span>
+<span class="na">db_name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">app</span>
+<span class="na">dbfilter</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">^app$</span>
+<span class="na">list_db</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">False</span>
+
+<span class="c1">; Only the reverse proxy can reach it, and Odoo trusts its X-Forwarded-* headers</span>
+<span class="na">http_interface</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">127.0.0.1</span>
+<span class="na">http_port</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">8069</span>
+<span class="na">proxy_mode</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">True</span>
+
+<span class="c1">; Set it explicitly: the default puts the filestore in the user&#39;s home</span>
+<span class="na">data_dir</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">/var/lib/odoo-app</span>
+
+<span class="c1">; Master password for database management, stored as a hash, never in plain text</span>
+<span class="na">admin_passwd</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">&lt;pbkdf2-sha512 hash&gt;</span>
+</code></pre></div>
+
+<p>One trap: set <strong><code>data_dir</code></strong> explicitly. Otherwise attachments go to the service user's home, which this user doesn't have.</p>
+<h3>The systemd sandbox</h3>
+<p><code>systemd-analyze security &lt;service&gt;</code> scores a service's exposure from 0 (locked down) to 10 (wide open); a typical unit scores around <strong>9.6</strong>. The important lines in mine:</p>
+<div class="highlight"><pre><span></span><code><span class="k">[Service]</span>
+<span class="na">User</span><span class="o">=</span><span class="s">odoo-app</span>
+<span class="na">Group</span><span class="o">=</span><span class="s">odoo-app</span>
+<span class="na">ExecStart</span><span class="o">=</span><span class="s">/opt/odoo-app/venv/bin/python /opt/odoo-app/odoo/odoo-bin -c /etc/odoo/odoo-app.conf</span>
+<span class="na">UMask</span><span class="o">=</span><span class="s">0027</span>
+
+<span class="na">NoNewPrivileges</span><span class="o">=</span><span class="s">true</span>
+<span class="c1"># The whole filesystem read-only...</span>
+<span class="na">ProtectSystem</span><span class="o">=</span><span class="s">strict</span>
+<span class="c1"># ...except its data</span>
+<span class="na">ReadWritePaths</span><span class="o">=</span><span class="s">/var/lib/odoo-app</span>
+<span class="na">ProtectHome</span><span class="o">=</span><span class="s">true</span>
+<span class="na">PrivateTmp</span><span class="o">=</span><span class="s">true</span>
+<span class="na">PrivateDevices</span><span class="o">=</span><span class="s">true</span>
+<span class="na">ProtectKernelTunables</span><span class="o">=</span><span class="s">true</span>
+<span class="na">ProtectKernelModules</span><span class="o">=</span><span class="s">true</span>
+<span class="na">ProtectControlGroups</span><span class="o">=</span><span class="s">true</span>
+<span class="na">RestrictSUIDSGID</span><span class="o">=</span><span class="s">true</span>
+<span class="na">RestrictRealtime</span><span class="o">=</span><span class="s">true</span>
+<span class="na">LockPersonality</span><span class="o">=</span><span class="s">true</span>
+<span class="c1"># No special Linux privileges at all</span>
+<span class="na">CapabilityBoundingSet</span><span class="o">=</span>
+</code></pre></div>
+
+<p>(Comments go on their own line on purpose: systemd doesn't support them at the end of a setting. It would read them as part of the value and the protection wouldn't apply.)</p>
+<p>Result: <strong>4.6</strong>. A full ERP running Python won't go much lower without breaking.</p>
+<h2>Step 5: Caddy, the only thing facing the Internet</h2>
+<p>I chose <strong>Caddy</strong> for <strong>automatic HTTPS</strong>: write a hostname, and it obtains and renews a Let's Encrypt certificate and enforces HTTPS. No certbot, no cron. The full site block:</p>
+<div class="highlight"><pre><span></span><code>app.example.com {
+    # Layer 1: a password prompt before anyone reaches Odoo
+    basic_auth {
+        &lt;random username&gt; &lt;bcrypt hash from `caddy hash-password`&gt;
+    }
+
+    # The database manager is never needed from the Internet
+    @dbmanager path /web/database /web/database/*
+    respond @dbmanager 404
+
+    header {
+        Strict-Transport-Security &quot;max-age=31536000&quot;
+        X-Content-Type-Options &quot;nosniff&quot;
+        Referrer-Policy &quot;strict-origin-when-cross-origin&quot;
+        -Server
+    }
+
+    encode gzip
+    reverse_proxy 127.0.0.1:8069
+
+    log {
+        output file /var/log/caddy/app.access.log
+        format json
+    }
+}
+</code></pre></div>
+
+<ul>
+<li><strong><code>basic_auth</code> on the whole site.</strong> Scanners get a <code>401</code> from Caddy and never touch Odoo's code, and a random username means two secrets to guess. Trade-off: it works in any browser, including the one on my phone, but Odoo's own mobile app doesn't support that extra prompt.</li>
+<li><strong>Blocking <code>/web/database</code></strong>, where databases are created, dropped and backed up. It never needs to answer from the Internet.</li>
+<li><strong>HSTS</strong>: "only ever talk to me over HTTPS". It matters more than it seems (see the risks).</li>
+<li><strong>JSON logs</strong>, for CrowdSec and GoAccess later.</li>
+</ul>
+<p><code>reverse_proxy</code> handles WebSockets and the <code>X-Forwarded-*</code> headers that Odoo's <code>proxy_mode</code> expects.</p>
+<p>One subtlety I only caught later, by scanning my own site: the headers above don't apply to the <code>401</code> that <code>basic_auth</code> returns, because removing a header (<code>-Server</code>) makes Caddy postpone the whole <code>header</code> block until the normal response is written, and an error takes a different path. If you want HSTS on that first response too, repeat the headers inside a <code>handle_errors</code> block, as I'll show in part 4.</p>
+<h3>More sites, same door</h3>
+<p>Adding a site is one more block in the same Caddyfile. The business Odoo, which serves both the public website and the ERP, looks like this:</p>
+<div class="highlight"><pre><span></span><code>www.business.example {
+    redir https://business.example{uri} permanent
+}
+
+business.example {
+    encode zstd gzip
+
+    header {
+        Strict-Transport-Security &quot;max-age=31536000&quot;
+        X-Content-Type-Options &quot;nosniff&quot;
+        Referrer-Policy &quot;strict-origin-when-cross-origin&quot;
+        X-Frame-Options &quot;SAMEORIGIN&quot;
+        -Server
+    }
+
+    # The database manager and the old RPC APIs: never from the Internet
+    @dbmanager path /web/database* /xmlrpc/* /jsonrpc
+    respond @dbmanager 404
+
+    # Odoo&#39;s WebSocket runs on its own port when workers &gt; 0
+    reverse_proxy /websocket 127.0.0.1:8172
+    reverse_proxy 127.0.0.1:8169
+
+    log {
+        output file /var/log/caddy/business.access.log {
+            roll_size 10MiB
+            roll_keep 10
+        }
+        format json
+    }
+}
+</code></pre></div>
+
+<p><code>/xmlrpc</code> and <code>/jsonrpc</code> are Odoo's older external APIs. They accept logins, and they can reach the database service too. The website and the back office don't use them, so they stay closed. If an integration ever needs one, I can open it for that one IP address.</p>
+<p>Caddy doesn't care whether the app is native or a container: all it sees is a local port. What matters is on the Docker side:</p>
+<ul>
+<li><strong>Publish on <code>127.0.0.1</code> only</strong> (<code>"127.0.0.1:8169:8069"</code>). As I explained in part 2, Docker bypasses UFW, so a container published on <code>0.0.0.0</code> would be reachable without going through Caddy.</li>
+<li><strong>The database isn't published at all.</strong> Odoo reaches it over the Compose project's internal network.</li>
+<li><strong>Multiple workers</strong> mean the WebSocket lives on a separate port, hence the second <code>reverse_proxy</code>.</li>
+</ul>
+<p>The big difference from the private app: <strong>a public website can't sit behind <code>basic_auth</code>.</strong> Visitors, the contact form and, one day, clients' links to invoices and quotes all have to work without a password prompt. And since the same Odoo serves the website and the ERP, its back-office login is reachable on the public domain too. So that login needs layers of its own: two-factor authentication, and CrowdSec to ban repeated failed attempts. I'll put that ban to the test in part 4.</p>
+<p>The separation goes beyond the proxy. Each site has its own domain, DNS provider, instance, database and logs. If the business ever has to move elsewhere, nothing personal is tangled inside it. The business domain also has its own DDNS updater: the same pattern as below, talking to its DNS provider's API.</p>
+<p>Client demos go through the same door too: one more subdomain, with its own certificate and protections. No private tunnels that skip the Pi.</p>
+<h2>Step 6: The "static" IP that wasn't</h2>
+<p>A power cut, and the site was down: DNS pointed to an IP that was no longer mine. A week later it changed again, with no power cut. My IP was public, but <strong>dynamic</strong>, and a DNS record pointing home without automatic updates is a time bomb: your name may end up pointing to <strong>another customer of the same provider</strong>.</p>
+<h3>A small DDNS updater, done properly</h3>
+<p>The job is small enough to write myself, so I know exactly what runs with a token that can edit my DNS:</p>
+<ol>
+<li><strong>A minimal token</strong>: "Edit zone DNS", <strong>one zone</strong> only. No client IP filter: with a dynamic IP it would block the updater exactly when it's needed.</li>
+<li><strong>A dedicated system user</strong>, <code>ddns</code>.</li>
+<li><strong>Distrust the inputs</strong>: the IP comes from <strong>two independent services</strong>. If both answer they must agree; if one is down, the other is enough, so an outage elsewhere doesn't leave my DNS stale. And it must be truly public (no publishing a CG-NAT <code>100.64.x.x</code>).</li>
+<li><strong>Change nothing unless necessary</strong>, and always force the proxy off.</li>
+</ol>
+<p>Standard library only, so nothing to <code>pip install</code>. You can also find the script in the <a href="https://github.com/DCEtech/DCEtechWeb/blob/main/examples/ddns_cloudflare/ddns_cloudflare.py">repository of this website</a>:</p>
+<div class="highlight"><pre><span></span><code><span class="ch">#!/usr/bin/env python3</span>
+<span class="sd">&quot;&quot;&quot;Cloudflare DDNS: keeps one A record pointing at the current public IPv4.</span>
+
+<span class="sd">Runs periodically (systemd timer) as an unprivileged user.</span>
+<span class="sd">Configured through environment variables (systemd EnvironmentFile):</span>
+<span class="sd">  CF_API_TOKEN    Token with Zone.DNS:Edit on this zone only.</span>
+<span class="sd">  CF_ZONE_ID      Zone ID (Cloudflare -&gt; Overview). Not a secret.</span>
+<span class="sd">  CF_RECORD_NAME  Full record name, e.g. app.example.com</span>
+<span class="sd">Exit codes: 0 = OK (updated or unchanged), 1 = error.</span>
+<span class="sd">&quot;&quot;&quot;</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">__future__</span><span class="w"> </span><span class="kn">import</span> <span class="n">annotations</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">ipaddress</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">json</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">logging</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">sys</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">urllib.error</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">urllib.request</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">dataclasses</span><span class="w"> </span><span class="kn">import</span> <span class="n">dataclass</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Any</span>
+
+<span class="n">API_BASE</span> <span class="o">=</span> <span class="s2">&quot;https://api.cloudflare.com/client/v4&quot;</span>
+<span class="n">IP_SOURCES</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span>
+    <span class="s2">&quot;https://api4.ipify.org&quot;</span><span class="p">,</span>
+    <span class="s2">&quot;https://ipv4.icanhazip.com&quot;</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="n">TIMEOUT_S</span> <span class="o">=</span> <span class="mi">10</span>
+<span class="n">USER_AGENT</span> <span class="o">=</span> <span class="s2">&quot;ddns-cloudflare/1.0&quot;</span>
+
+<span class="n">log</span> <span class="o">=</span> <span class="n">logging</span><span class="o">.</span><span class="n">getLogger</span><span class="p">(</span><span class="s2">&quot;ddns&quot;</span><span class="p">)</span>
+
+
+<span class="k">class</span><span class="w"> </span><span class="nc">DDNSError</span><span class="p">(</span><span class="ne">Exception</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;Expected error: logged, and the process exits with code 1.&quot;&quot;&quot;</span>
+
+
+<span class="nd">@dataclass</span><span class="p">(</span><span class="n">frozen</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">Config</span><span class="p">:</span>
+    <span class="n">token</span><span class="p">:</span> <span class="nb">str</span>
+    <span class="n">zone_id</span><span class="p">:</span> <span class="nb">str</span>
+    <span class="n">record_name</span><span class="p">:</span> <span class="nb">str</span>
+
+    <span class="nd">@classmethod</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">from_env</span><span class="p">(</span><span class="bp">cls</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Config</span><span class="p">:</span>
+        <span class="n">required</span> <span class="o">=</span> <span class="p">(</span><span class="s2">&quot;CF_API_TOKEN&quot;</span><span class="p">,</span> <span class="s2">&quot;CF_ZONE_ID&quot;</span><span class="p">,</span> <span class="s2">&quot;CF_RECORD_NAME&quot;</span><span class="p">)</span>
+        <span class="n">missing</span> <span class="o">=</span> <span class="p">[</span><span class="n">k</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="n">required</span> <span class="k">if</span> <span class="ow">not</span> <span class="n">os</span><span class="o">.</span><span class="n">environ</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">k</span><span class="p">)]</span>
+        <span class="k">if</span> <span class="n">missing</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="n">DDNSError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Missing environment variables: </span><span class="si">{</span><span class="s1">&#39;, &#39;</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">missing</span><span class="p">)</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+        <span class="k">return</span> <span class="bp">cls</span><span class="p">(</span>
+            <span class="n">token</span><span class="o">=</span><span class="n">os</span><span class="o">.</span><span class="n">environ</span><span class="p">[</span><span class="s2">&quot;CF_API_TOKEN&quot;</span><span class="p">],</span>
+            <span class="n">zone_id</span><span class="o">=</span><span class="n">os</span><span class="o">.</span><span class="n">environ</span><span class="p">[</span><span class="s2">&quot;CF_ZONE_ID&quot;</span><span class="p">],</span>
+            <span class="n">record_name</span><span class="o">=</span><span class="n">os</span><span class="o">.</span><span class="n">environ</span><span class="p">[</span><span class="s2">&quot;CF_RECORD_NAME&quot;</span><span class="p">],</span>
+        <span class="p">)</span>
+
+
+<span class="nd">@dataclass</span><span class="p">(</span><span class="n">frozen</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">DnsRecord</span><span class="p">:</span>
+    <span class="n">record_id</span><span class="p">:</span> <span class="nb">str</span>
+    <span class="n">content</span><span class="p">:</span> <span class="nb">str</span>
+    <span class="n">proxied</span><span class="p">:</span> <span class="nb">bool</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">http_get_text</span><span class="p">(</span><span class="n">url</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+    <span class="n">req</span> <span class="o">=</span> <span class="n">urllib</span><span class="o">.</span><span class="n">request</span><span class="o">.</span><span class="n">Request</span><span class="p">(</span><span class="n">url</span><span class="p">,</span> <span class="n">headers</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;User-Agent&quot;</span><span class="p">:</span> <span class="n">USER_AGENT</span><span class="p">})</span>
+    <span class="k">with</span> <span class="n">urllib</span><span class="o">.</span><span class="n">request</span><span class="o">.</span><span class="n">urlopen</span><span class="p">(</span><span class="n">req</span><span class="p">,</span> <span class="n">timeout</span><span class="o">=</span><span class="n">TIMEOUT_S</span><span class="p">)</span> <span class="k">as</span> <span class="n">resp</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">resp</span><span class="o">.</span><span class="n">read</span><span class="p">()</span><span class="o">.</span><span class="n">decode</span><span class="p">(</span><span class="s2">&quot;utf-8&quot;</span><span class="p">)</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">get_public_ipv4</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="n">ipaddress</span><span class="o">.</span><span class="n">IPv4Address</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;Ask several sources; the ones that answer must agree.&quot;&quot;&quot;</span>
+    <span class="n">results</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">ipaddress</span><span class="o">.</span><span class="n">IPv4Address</span><span class="p">]</span> <span class="o">=</span> <span class="p">{}</span>
+    <span class="k">for</span> <span class="n">url</span> <span class="ow">in</span> <span class="n">IP_SOURCES</span><span class="p">:</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="n">results</span><span class="p">[</span><span class="n">url</span><span class="p">]</span> <span class="o">=</span> <span class="n">ipaddress</span><span class="o">.</span><span class="n">IPv4Address</span><span class="p">(</span><span class="n">http_get_text</span><span class="p">(</span><span class="n">url</span><span class="p">))</span>
+        <span class="k">except</span> <span class="p">(</span><span class="n">urllib</span><span class="o">.</span><span class="n">error</span><span class="o">.</span><span class="n">URLError</span><span class="p">,</span> <span class="ne">TimeoutError</span><span class="p">,</span> <span class="ne">ValueError</span><span class="p">)</span> <span class="k">as</span> <span class="n">exc</span><span class="p">:</span>
+            <span class="n">log</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span><span class="s2">&quot;IP source unavailable or invalid answer (</span><span class="si">%s</span><span class="s2">): </span><span class="si">%s</span><span class="s2">&quot;</span><span class="p">,</span> <span class="n">url</span><span class="p">,</span> <span class="n">exc</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">results</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="n">DDNSError</span><span class="p">(</span><span class="s2">&quot;No source returned a valid IPv4&quot;</span><span class="p">)</span>
+    <span class="n">unique</span> <span class="o">=</span> <span class="nb">set</span><span class="p">(</span><span class="n">results</span><span class="o">.</span><span class="n">values</span><span class="p">())</span>
+    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">unique</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="n">DDNSError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;IP sources disagree: </span><span class="si">{</span><span class="n">results</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+    <span class="n">ip</span> <span class="o">=</span> <span class="n">unique</span><span class="o">.</span><span class="n">pop</span><span class="p">()</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">ip</span><span class="o">.</span><span class="n">is_global</span><span class="p">:</span>
+        <span class="c1"># e.g. 100.64.0.0/10 (CG-NAT) or a private IP: never publish it</span>
+        <span class="k">raise</span> <span class="n">DDNSError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Detected IP is not public (</span><span class="si">{</span><span class="n">ip</span><span class="si">}</span><span class="s2">): CG-NAT? DNS not updated&quot;</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">ip</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">cf_request</span><span class="p">(</span><span class="n">cfg</span><span class="p">:</span> <span class="n">Config</span><span class="p">,</span> <span class="n">method</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">path</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">body</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Any</span><span class="p">:</span>
+    <span class="n">data</span> <span class="o">=</span> <span class="n">json</span><span class="o">.</span><span class="n">dumps</span><span class="p">(</span><span class="n">body</span><span class="p">)</span><span class="o">.</span><span class="n">encode</span><span class="p">(</span><span class="s2">&quot;utf-8&quot;</span><span class="p">)</span> <span class="k">if</span> <span class="n">body</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="kc">None</span>
+    <span class="n">req</span> <span class="o">=</span> <span class="n">urllib</span><span class="o">.</span><span class="n">request</span><span class="o">.</span><span class="n">Request</span><span class="p">(</span>
+        <span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">API_BASE</span><span class="si">}{</span><span class="n">path</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">,</span>
+        <span class="n">data</span><span class="o">=</span><span class="n">data</span><span class="p">,</span>
+        <span class="n">method</span><span class="o">=</span><span class="n">method</span><span class="p">,</span>
+        <span class="n">headers</span><span class="o">=</span><span class="p">{</span>
+            <span class="s2">&quot;Authorization&quot;</span><span class="p">:</span> <span class="sa">f</span><span class="s2">&quot;Bearer </span><span class="si">{</span><span class="n">cfg</span><span class="o">.</span><span class="n">token</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">,</span>
+            <span class="s2">&quot;Content-Type&quot;</span><span class="p">:</span> <span class="s2">&quot;application/json&quot;</span><span class="p">,</span>
+            <span class="s2">&quot;User-Agent&quot;</span><span class="p">:</span> <span class="n">USER_AGENT</span><span class="p">,</span>
+        <span class="p">},</span>
+    <span class="p">)</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="k">with</span> <span class="n">urllib</span><span class="o">.</span><span class="n">request</span><span class="o">.</span><span class="n">urlopen</span><span class="p">(</span><span class="n">req</span><span class="p">,</span> <span class="n">timeout</span><span class="o">=</span><span class="n">TIMEOUT_S</span><span class="p">)</span> <span class="k">as</span> <span class="n">resp</span><span class="p">:</span>
+            <span class="n">payload</span> <span class="o">=</span> <span class="n">json</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="n">resp</span><span class="p">)</span>
+    <span class="k">except</span> <span class="n">urllib</span><span class="o">.</span><span class="n">error</span><span class="o">.</span><span class="n">HTTPError</span> <span class="k">as</span> <span class="n">exc</span><span class="p">:</span>
+        <span class="n">detail</span> <span class="o">=</span> <span class="n">exc</span><span class="o">.</span><span class="n">read</span><span class="p">()</span><span class="o">.</span><span class="n">decode</span><span class="p">(</span><span class="s2">&quot;utf-8&quot;</span><span class="p">,</span> <span class="n">errors</span><span class="o">=</span><span class="s2">&quot;replace&quot;</span><span class="p">)[:</span><span class="mi">300</span><span class="p">]</span>
+        <span class="k">raise</span> <span class="n">DDNSError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Cloudflare API </span><span class="si">{</span><span class="n">method</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="n">path</span><span class="si">}</span><span class="s2"> -&gt; HTTP </span><span class="si">{</span><span class="n">exc</span><span class="o">.</span><span class="n">code</span><span class="si">}</span><span class="s2">: </span><span class="si">{</span><span class="n">detail</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">exc</span>
+    <span class="k">except</span> <span class="p">(</span><span class="n">urllib</span><span class="o">.</span><span class="n">error</span><span class="o">.</span><span class="n">URLError</span><span class="p">,</span> <span class="ne">TimeoutError</span><span class="p">)</span> <span class="k">as</span> <span class="n">exc</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="n">DDNSError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Could not reach the Cloudflare API: </span><span class="si">{</span><span class="n">exc</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">exc</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">payload</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">&quot;success&quot;</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="n">DDNSError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Cloudflare API call failed: </span><span class="si">{</span><span class="n">payload</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s1">&#39;errors&#39;</span><span class="p">)</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">payload</span><span class="p">[</span><span class="s2">&quot;result&quot;</span><span class="p">]</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">get_record</span><span class="p">(</span><span class="n">cfg</span><span class="p">:</span> <span class="n">Config</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">DnsRecord</span><span class="p">:</span>
+    <span class="n">path</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">&quot;/zones/</span><span class="si">{</span><span class="n">cfg</span><span class="o">.</span><span class="n">zone_id</span><span class="si">}</span><span class="s2">/dns_records?type=A&amp;name=</span><span class="si">{</span><span class="n">cfg</span><span class="o">.</span><span class="n">record_name</span><span class="si">}</span><span class="s2">&quot;</span>
+    <span class="n">result</span> <span class="o">=</span> <span class="n">cf_request</span><span class="p">(</span><span class="n">cfg</span><span class="p">,</span> <span class="s2">&quot;GET&quot;</span><span class="p">,</span> <span class="n">path</span><span class="p">)</span>
+    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">result</span><span class="p">)</span> <span class="o">!=</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="n">DDNSError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Expected 1 A record &#39;</span><span class="si">{</span><span class="n">cfg</span><span class="o">.</span><span class="n">record_name</span><span class="si">}</span><span class="s2">&#39;, found </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">result</span><span class="p">)</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+    <span class="n">rec</span> <span class="o">=</span> <span class="n">result</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+    <span class="k">return</span> <span class="n">DnsRecord</span><span class="p">(</span><span class="n">record_id</span><span class="o">=</span><span class="n">rec</span><span class="p">[</span><span class="s2">&quot;id&quot;</span><span class="p">],</span> <span class="n">content</span><span class="o">=</span><span class="n">rec</span><span class="p">[</span><span class="s2">&quot;content&quot;</span><span class="p">],</span> <span class="n">proxied</span><span class="o">=</span><span class="nb">bool</span><span class="p">(</span><span class="n">rec</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">&quot;proxied&quot;</span><span class="p">)))</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">update_record</span><span class="p">(</span><span class="n">cfg</span><span class="p">:</span> <span class="n">Config</span><span class="p">,</span> <span class="n">record</span><span class="p">:</span> <span class="n">DnsRecord</span><span class="p">,</span> <span class="n">ip</span><span class="p">:</span> <span class="n">ipaddress</span><span class="o">.</span><span class="n">IPv4Address</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+    <span class="c1"># Always proxied=False: grey cloud, never Cloudflare&#39;s proxy</span>
+    <span class="n">cf_request</span><span class="p">(</span>
+        <span class="n">cfg</span><span class="p">,</span>
+        <span class="s2">&quot;PATCH&quot;</span><span class="p">,</span>
+        <span class="sa">f</span><span class="s2">&quot;/zones/</span><span class="si">{</span><span class="n">cfg</span><span class="o">.</span><span class="n">zone_id</span><span class="si">}</span><span class="s2">/dns_records/</span><span class="si">{</span><span class="n">record</span><span class="o">.</span><span class="n">record_id</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">,</span>
+        <span class="p">{</span><span class="s2">&quot;content&quot;</span><span class="p">:</span> <span class="nb">str</span><span class="p">(</span><span class="n">ip</span><span class="p">),</span> <span class="s2">&quot;proxied&quot;</span><span class="p">:</span> <span class="kc">False</span><span class="p">},</span>
+    <span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+    <span class="n">logging</span><span class="o">.</span><span class="n">basicConfig</span><span class="p">(</span><span class="n">level</span><span class="o">=</span><span class="n">logging</span><span class="o">.</span><span class="n">INFO</span><span class="p">,</span> <span class="nb">format</span><span class="o">=</span><span class="s2">&quot;</span><span class="si">%(levelname)s</span><span class="s2"> </span><span class="si">%(message)s</span><span class="s2">&quot;</span><span class="p">)</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">cfg</span> <span class="o">=</span> <span class="n">Config</span><span class="o">.</span><span class="n">from_env</span><span class="p">()</span>
+        <span class="n">ip</span> <span class="o">=</span> <span class="n">get_public_ipv4</span><span class="p">()</span>
+        <span class="n">record</span> <span class="o">=</span> <span class="n">get_record</span><span class="p">(</span><span class="n">cfg</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">record</span><span class="o">.</span><span class="n">content</span> <span class="o">==</span> <span class="nb">str</span><span class="p">(</span><span class="n">ip</span><span class="p">)</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">record</span><span class="o">.</span><span class="n">proxied</span><span class="p">:</span>
+            <span class="n">log</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="s2">&quot;No change: </span><span class="si">%s</span><span class="s2"> already points to the current IP&quot;</span><span class="p">,</span> <span class="n">cfg</span><span class="o">.</span><span class="n">record_name</span><span class="p">)</span>
+            <span class="k">return</span> <span class="mi">0</span>
+        <span class="n">update_record</span><span class="p">(</span><span class="n">cfg</span><span class="p">,</span> <span class="n">record</span><span class="p">,</span> <span class="n">ip</span><span class="p">)</span>
+        <span class="n">log</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span><span class="s2">&quot;UPDATED </span><span class="si">%s</span><span class="s2">: </span><span class="si">%s</span><span class="s2"> -&gt; </span><span class="si">%s</span><span class="s2">&quot;</span><span class="p">,</span> <span class="n">cfg</span><span class="o">.</span><span class="n">record_name</span><span class="p">,</span> <span class="n">record</span><span class="o">.</span><span class="n">content</span><span class="p">,</span> <span class="n">ip</span><span class="p">)</span>
+        <span class="k">return</span> <span class="mi">0</span>
+    <span class="k">except</span> <span class="n">DDNSError</span> <span class="k">as</span> <span class="n">exc</span><span class="p">:</span>
+        <span class="n">log</span><span class="o">.</span><span class="n">error</span><span class="p">(</span><span class="s2">&quot;</span><span class="si">%s</span><span class="s2">&quot;</span><span class="p">,</span> <span class="n">exc</span><span class="p">)</span>
+        <span class="k">return</span> <span class="mi">1</span>
+
+
+<span class="k">if</span> <span class="vm">__name__</span> <span class="o">==</span> <span class="s2">&quot;__main__&quot;</span><span class="p">:</span>
+    <span class="n">sys</span><span class="o">.</span><span class="n">exit</span><span class="p">(</span><span class="n">main</span><span class="p">())</span>
+</code></pre></div>
+
+<p>Every IP change logs a <code>WARNING</code>, so it's easy to set an alert on it. Passing the <strong>zone ID</strong> (not a secret) means the token doesn't need permission to list zones.</p>
+<p>The token goes onto the server without showing up on the screen or in the shell history:</p>
+<div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>install<span class="w"> </span>-d<span class="w"> </span>-m<span class="w"> </span><span class="m">750</span><span class="w"> </span>-o<span class="w"> </span>root<span class="w"> </span>-g<span class="w"> </span>ddns<span class="w"> </span>/etc/ddns
+sudo<span class="w"> </span>install<span class="w"> </span>-m<span class="w"> </span><span class="m">640</span><span class="w"> </span>-o<span class="w"> </span>root<span class="w"> </span>-g<span class="w"> </span>ddns<span class="w"> </span>/dev/null<span class="w"> </span>/etc/ddns/cloudflare.env
+<span class="nb">read</span><span class="w"> </span>-rsp<span class="w"> </span><span class="s1">&#39;Token: &#39;</span><span class="w"> </span>CF_TOKEN<span class="p">;</span><span class="w"> </span><span class="nb">echo</span><span class="w">     </span><span class="c1"># -r: raw, -s: silent (no echo), -p: prompt</span>
+sudo<span class="w"> </span>tee<span class="w"> </span>/etc/ddns/cloudflare.env<span class="w"> </span>&gt;/dev/null<span class="w"> </span><span class="s">&lt;&lt;EOF</span>
+<span class="s">CF_API_TOKEN=$CF_TOKEN</span>
+<span class="s">CF_ZONE_ID=&lt;zone id&gt;</span>
+<span class="s">CF_RECORD_NAME=app.example.com</span>
+<span class="s">EOF</span>
+<span class="nb">unset</span><span class="w"> </span>CF_TOKEN
+</code></pre></div>
+
+<p>Creating the file <strong>empty with its final permissions</strong> first means the secret is never readable by others, not even for a second.</p>
+<h3>A sandboxed service and a timer</h3>
+<p>A <code>Type=oneshot</code> service runs it as <code>ddns</code> with <code>EnvironmentFile=/etc/ddns/cloudflare.env</code>, and a timer fires it with <code>OnBootSec=1min</code> (the router usually gets a new IP after a power cut) and <code>OnUnitActiveSec=5min</code>. The sandbox is the Odoo one plus:</p>
+<div class="highlight"><pre><span></span><code><span class="na">ProtectKernelLogs</span><span class="o">=</span><span class="s">true</span>
+<span class="na">ProtectClock</span><span class="o">=</span><span class="s">true</span>
+<span class="na">ProtectHostname</span><span class="o">=</span><span class="s">true</span>
+<span class="na">RestrictNamespaces</span><span class="o">=</span><span class="s">true</span>
+<span class="na">MemoryDenyWriteExecute</span><span class="o">=</span><span class="s">true</span>
+<span class="na">RestrictAddressFamilies</span><span class="o">=</span><span class="s">AF_UNIX AF_INET AF_INET6</span>
+<span class="na">SystemCallArchitectures</span><span class="o">=</span><span class="s">native</span>
+<span class="na">SystemCallFilter</span><span class="o">=</span><span class="s">@system-service</span>
+</code></pre></div>
+
+<p>and <code>ProtectSystem=strict</code> with <strong>no</strong> writable paths at all, because it never writes to disk. A small single-purpose program locks down far more than an ERP: <strong>1.7</strong>.</p>
+<p><strong>The live test:</strong> I set the record by hand to <code>192.0.2.1</code> (reserved for documentation) and waited. Five minutes later: <code>WARNING UPDATED ... 192.0.2.1 -&gt; &lt;my IP&gt;</code>, and the site was back. Don't trust automation you've never seen fix something.</p>
+<p>When checking DNS, ask the <strong>authoritative</strong> nameserver; public resolvers will show you cached, old values:</p>
+<div class="highlight"><pre><span></span><code>dig<span class="w"> </span>+short<span class="w"> </span>app.example.com<span class="w"> </span>@&lt;your-zone&gt;.ns.cloudflare.com
+</code></pre></div>
+
+<h2>Step 7: CAA, or who's allowed to issue certificates for my name</h2>
+<p>After an IP change there are up to five minutes (plus caching) in which my name points to the <strong>old</strong> IP, which may now belong to someone else. Let's Encrypt validates by checking who answers at that IP, so that stranger could get a valid certificate for my name.</p>
+<p><strong>CAA records</strong> say who may issue certificates for a name. The usual <code>0 issue "letsencrypt.org"</code> allows <strong>anyone</strong> using Let's Encrypt, the stranger included. The <code>accounturi</code> parameter (RFC 8657) narrows it to <strong>one ACME account</strong>, my Caddy's:</p>
+<div class="highlight"><pre><span></span><code>app.example.com.  CAA  0 issue &quot;letsencrypt.org; accounturi=https://acme-v02.api.letsencrypt.org/acme/acct/&lt;account id&gt;&quot;
+</code></pre></div>
+
+<p>The account URL is in Caddy's data directory (<code>/var/lib/caddy/.local/share/caddy/acme/</code>) and isn't secret. Now nobody else gets a certificate for my name, and thanks to <strong>HSTS</strong> a returning browser refuses anything less, stopping <strong>before</strong> it sends my basic auth password.</p>
+<p>Three warnings:</p>
+<ol>
+<li><strong>Subdomain, not root.</strong> CAA applies to subdomains too, and my blog on the root gets its certificate through GitHub Pages' <strong>own</strong> account. A CAA on the root would silently break its next renewal.</li>
+<li><strong>Lose the ACME account, update the CAA.</strong> A reinstall or a wiped <code>/var/lib/caddy</code> means a new account URL, and the old CAA blocks your own renewals. So <strong><code>/var/lib/caddy</code> goes into the backups</strong>.</li>
+<li><strong>Test it for real.</strong> CAA is only checked <strong>at issuance</strong>, so a typo waits silently for your next renewal. I moved the site's certificate folder out of Caddy's storage, restarted Caddy and watched for <code>certificate obtained successfully</code>.</li>
+</ol>
+<h2>The honest part: risks I accept</h2>
+<p>Publishing without a proxy has a cost:</p>
+<table>
+<thead>
+<tr>
+<th>Risk</th>
+<th>Mitigation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>My home IP is public</td>
+<td>Unavoidable without a proxy. A scan from outside shows only 80/443, and everything goes through the Pi.</td>
+</tr>
+<tr>
+<td>The ISP router sends everything to the Pi (DMZ)</td>
+<td>The DMZ host is a firewall. Verified from outside (only 80/443) and in the router (no forwards, UPnP off, no IPv6).</td>
+</tr>
+<tr>
+<td>A DDoS can take my connection down</td>
+<td><strong>Accepted.</strong> CrowdSec can ban a few abusive addresses, but it can't help if the line itself is full: that traffic has already reached my house. It interrupts the service, but it doesn't expose any data.</td>
+</tr>
+<tr>
+<td>A manipulated "what's my IP" service</td>
+<td>Two independent sources that must agree when both answer, and the IP must be public.</td>
+</tr>
+<tr>
+<td>My old IP goes to someone else for a few minutes</td>
+<td>HSTS plus CAA with <code>accounturi</code>: they can't get a valid certificate, and the browser won't send credentials.</td>
+</tr>
+<tr>
+<td>The server is compromised and the attacker uses the token</td>
+<td>The token can only edit DNS in <strong>one zone</strong>.</td>
+</tr>
+<tr>
+<td>My Cloudflare account is stolen</td>
+<td>2FA. Whoever controls the account controls DNS <strong>and</strong> CAA.</td>
+</tr>
+<tr>
+<td>An attacker brute-forces an Odoo login</td>
+<td>Private app: basic auth first, then Odoo's login with 2FA. Business site: Odoo's login with 2FA, plus CrowdSec, which bans repeated failures.</td>
+</tr>
+</tbody>
+</table>
+<p>A practical note: some ISP routers don't support <strong>NAT loopback</strong>, which means reaching your own public IP from inside your network. If your site loads on mobile data but not on your home Wi-Fi, that's probably why, and nothing is broken.</p>
+<h2>Key takeaways</h2>
+<ol>
+<li><strong>Check for CG-NAT first.</strong> One command.</li>
+<li><strong>DMZ is fine if the DMZ host is a firewall</strong>, and you check it from outside.</li>
+<li><strong>Assume your "static" IP is dynamic.</strong> Automate DNS from day one.</li>
+<li><strong>Certificate Transparency makes every name public.</strong> Use neutral ones.</li>
+<li><strong>Least privilege is measurable:</strong> 9.6 → 4.6 for Odoo, 1.7 for the DDNS.</li>
+<li><strong>Test what's supposed to save you.</strong> I broke DNS and forced a certificate reissue on purpose.</li>
+</ol>
+<h2>Done since</h2>
+<p>While finishing this series I added three more layers:</p>
+<ul>
+<li><strong>2FA (TOTP)</strong> on both Odoo instances.</li>
+<li><strong>Backups I've actually restored</strong>: nightly and verified on the server, plus a weekly encrypted copy pulled by another machine through a read-only SSH user.</li>
+<li><strong>CrowdSec</strong>, reading both Caddy's and Odoo's logs.</li>
+</ul>
+<p>I'll go into the details in part 4.</p>
+<h2>What's next</h2>
+<p>In <strong>part 4</strong> I switch sides: port scans, TLS checks, brute force against the business login (does anything actually stop me?) and a hunt for anything I forgot to close, with the results published.</p>
+  </div><!-- /.entry-content -->
+</section>
+           </div>
+       </div>
+     </main>
+     <footer class ="footer">
+         <address id="about" class="vcard body">
+              Proudly powered by <a href="https://getpelican.com/">Pelican</a>,
+              which takes great advantage of <a href="https://www.python.org/">Python</a>.
+         </address><!-- /#about -->
+     </footer><!-- /#contentinfo -->
+  </div>
+</body>
+</html>
