@@ -22,7 +22,7 @@ The analogy I've been using: the Pi is the castle wall. Now the house needs its 
 1. [Network segmentation with a Raspberry Pi and OpenWrt]({filename}secure-home-server-part-1-segmented-network.md)
 2. **Hardening the server** (this post)
 3. [Publishing websites without Cloudflare]({filename}secure-home-server-part-3-publishing-without-cloudflare.md)
-4. Pentesting: attacking my own setup and publishing the results (coming soon)
+4. [Pentesting: attacking my own setup and publishing the results]({filename}secure-home-server-part-4-pentesting.md)
 
 ## What's on the server
 
@@ -262,8 +262,8 @@ In my case it listed pending updates from `noble-updates` and **skipped them**, 
 Hardening the machine is only one layer. The rest of the series adds the others:
 
 - **Least privilege per service.** Each exposed app should run as its own unprivileged user, inside a systemd sandbox. I show how in [part 3]({filename}secure-home-server-part-3-publishing-without-cloudflare.md).
-- **Active defence.** CrowdSec bans attackers once the websites are public, and I'll test it in part 4.
-- **Off-site backups**, restored and verified, also in part 4.
+- **Active defence.** CrowdSec bans attackers once the websites are public, and I test it in [part 4]({filename}secure-home-server-part-4-pentesting.md).
+- **Off-site backups**, restored and verified, also in [part 4]({filename}secure-home-server-part-4-pentesting.md).
 
 ## Key takeaways
 

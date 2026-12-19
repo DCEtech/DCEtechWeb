@@ -24,7 +24,7 @@ I'm a developer, not a network engineer, so I'll explain every concept the way I
 1. **Network segmentation with a Raspberry Pi and OpenWrt** (this post)
 2. [Hardening the server: SSH keys, UFW, Docker and automatic security patches]({filename}secure-home-server-part-2-server-hardening.md)
 3. [Publishing websites without Cloudflare]({filename}secure-home-server-part-3-publishing-without-cloudflare.md)
-4. Pentesting: attacking my own setup and publishing the results (coming soon)
+4. [Pentesting: attacking my own setup and publishing the results]({filename}secure-home-server-part-4-pentesting.md)
 
 ## Why segment the network?
 
@@ -355,7 +355,7 @@ nft list ruleset | grep 'Block-LANPRO'
 # ... counter packets 6 bytes 504 jump reject_to_wan ...
 ```
 
-In part 4 I'll do this formally from three positions (from the Internet, from a "compromised" device at home, and from a "compromised" server) and publish the results.
+In [part 4]({filename}secure-home-server-part-4-pentesting.md) I do this formally from three positions (from the Internet, from a "compromised" device at home, and from a "compromised" server) and publish the results.
 
 ## Key takeaways
 

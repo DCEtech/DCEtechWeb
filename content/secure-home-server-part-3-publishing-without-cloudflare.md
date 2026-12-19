@@ -55,7 +55,7 @@ Both domains use plain DNS with no proxy in front: the business one at its own p
 1. [Network segmentation with a Raspberry Pi and OpenWrt]({filename}secure-home-server-part-1-segmented-network.md)
 2. [Hardening the server]({filename}secure-home-server-part-2-server-hardening.md)
 3. **Publishing without Cloudflare** (this post)
-4. Pentesting: attacking my own setup and publishing the results (coming soon)
+4. [Pentesting: attacking my own setup and publishing the results]({filename}secure-home-server-part-4-pentesting.md)
 
 ## Why not Cloudflare's proxy?
 
@@ -221,7 +221,7 @@ app.example.com {
 
 `reverse_proxy` handles WebSockets and the `X-Forwarded-*` headers that Odoo's `proxy_mode` expects.
 
-One subtlety I only caught later, by scanning my own site: the headers above don't apply to the `401` that `basic_auth` returns, because removing a header (`-Server`) makes Caddy postpone the whole `header` block until the normal response is written, and an error takes a different path. If you want HSTS on that first response too, repeat the headers inside a `handle_errors` block, as I'll show in part 4.
+One subtlety I only caught later, by scanning my own site: the headers above don't apply to the `401` that `basic_auth` returns, because removing a header (`-Server`) makes Caddy postpone the whole `header` block until the normal response is written, and an error takes a different path. If you want HSTS on that first response too, repeat the headers inside a `handle_errors` block, as I show in [part 4]({filename}secure-home-server-part-4-pentesting.md).
 
 ### More sites, same door
 
@@ -269,7 +269,7 @@ Caddy doesn't care whether the app is native or a container: all it sees is a lo
 - **The database isn't published at all.** Odoo reaches it over the Compose project's internal network.
 - **Multiple workers** mean the WebSocket lives on a separate port, hence the second `reverse_proxy`.
 
-The big difference from the private app: **a public website can't sit behind `basic_auth`.** Visitors, the contact form and, one day, clients' links to invoices and quotes all have to work without a password prompt. And since the same Odoo serves the website and the ERP, its back-office login is reachable on the public domain too. So that login needs layers of its own: two-factor authentication, and CrowdSec to ban repeated failed attempts. I'll put that ban to the test in part 4.
+The big difference from the private app: **a public website can't sit behind `basic_auth`.** Visitors, the contact form and, one day, clients' links to invoices and quotes all have to work without a password prompt. And since the same Odoo serves the website and the ERP, its back-office login is reachable on the public domain too. So that login needs layers of its own: two-factor authentication, and CrowdSec to ban repeated failed attempts. I put that ban to the test in [part 4]({filename}secure-home-server-part-4-pentesting.md).
 
 The separation goes beyond the proxy. Each site has its own domain, DNS provider, instance, database and logs. If the business ever has to move elsewhere, nothing personal is tangled inside it. The business domain also has its own DDNS updater: the same pattern as below, talking to its DNS provider's API.
 
@@ -519,7 +519,7 @@ Publishing without a proxy has a cost:
 | My old IP goes to someone else for a few minutes | HSTS plus CAA with `accounturi`: they can't get a valid certificate, and the browser won't send credentials. |
 | The server is compromised and the attacker uses the token | The token can only edit DNS in **one zone**. |
 | My Cloudflare account is stolen | 2FA. Whoever controls the account controls DNS **and** CAA. |
-| An attacker brute-forces an Odoo login | Private app: basic auth first, then Odoo's login with 2FA. Business site: Odoo's login with 2FA, plus CrowdSec, which bans repeated failures. |
+| An attacker brute-forces an Odoo login | Private app: basic auth first, then Odoo's login with 2FA. Business site: Odoo's login with 2FA, plus CrowdSec, which bans repeated failures (tested in [part 4]({filename}secure-home-server-part-4-pentesting.md)). |
 
 A practical note: some ISP routers don't support **NAT loopback**, which means reaching your own public IP from inside your network. If your site loads on mobile data but not on your home Wi-Fi, that's probably why, and nothing is broken.
 
@@ -540,8 +540,8 @@ While finishing this series I added three more layers:
 - **Backups I've actually restored**: nightly and verified on the server, plus a weekly encrypted copy pulled by another machine through a read-only SSH user.
 - **CrowdSec**, reading both Caddy's and Odoo's logs.
 
-I'll go into the details in part 4.
+The details are in [part 4]({filename}secure-home-server-part-4-pentesting.md).
 
 ## What's next
 
-In **part 4** I switch sides: port scans, TLS checks, brute force against the business login (does anything actually stop me?) and a hunt for anything I forgot to close, with the results published.
+In **[part 4]({filename}secure-home-server-part-4-pentesting.md)** I switch sides: port scans, TLS checks, brute force against the business login (does anything actually stop me?) and a hunt for anything I forgot to close, with the results published.
