@@ -72,7 +72,7 @@
 <li><a href="./secure-home-server-part-1-segmented-network.html">Network segmentation with a Raspberry Pi and OpenWrt</a></li>
 <li><strong>Hardening the server</strong> (this post)</li>
 <li><a href="./secure-home-server-part-3-publishing-without-cloudflare.html">Publishing websites without Cloudflare</a></li>
-<li>Pentesting: attacking my own setup and publishing the results (coming soon)</li>
+<li><a href="./secure-home-server-part-4-pentesting.html">Pentesting: attacking my own setup and publishing the results</a></li>
 </ol>
 <h2>What's on the server</h2>
 <p>An Ubuntu 24.04 LTS machine running:</p>
@@ -349,8 +349,8 @@ Unattended-Upgrade::Remove-Unused-Kernel-Packages &quot;true&quot;;
 <p>Hardening the machine is only one layer. The rest of the series adds the others:</p>
 <ul>
 <li><strong>Least privilege per service.</strong> Each exposed app should run as its own unprivileged user, inside a systemd sandbox. I show how in <a href="./secure-home-server-part-3-publishing-without-cloudflare.html">part 3</a>.</li>
-<li><strong>Active defence.</strong> CrowdSec bans attackers once the websites are public, and I'll test it in part 4.</li>
-<li><strong>Off-site backups</strong>, restored and verified, also in part 4.</li>
+<li><strong>Active defence.</strong> CrowdSec bans attackers once the websites are public, and I test it in <a href="./secure-home-server-part-4-pentesting.html">part 4</a>.</li>
+<li><strong>Off-site backups</strong>, restored and verified, also in <a href="./secure-home-server-part-4-pentesting.html">part 4</a>.</li>
 </ul>
 <h2>Key takeaways</h2>
 <ol>

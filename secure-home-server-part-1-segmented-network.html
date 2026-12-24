@@ -74,7 +74,7 @@
 <li><strong>Network segmentation with a Raspberry Pi and OpenWrt</strong> (this post)</li>
 <li><a href="./secure-home-server-part-2-server-hardening.html">Hardening the server: SSH keys, UFW, Docker and automatic security patches</a></li>
 <li><a href="./secure-home-server-part-3-publishing-without-cloudflare.html">Publishing websites without Cloudflare</a></li>
-<li>Pentesting: attacking my own setup and publishing the results (coming soon)</li>
+<li><a href="./secure-home-server-part-4-pentesting.html">Pentesting: attacking my own setup and publishing the results</a></li>
 </ol>
 <h2>Why segment the network?</h2>
 <p>The idea is simple. Instead of one big network where everyone can talk to everyone, we create <strong>two networks</strong> and put a firewall between them:</p>
@@ -406,7 +406,7 @@ Host server
 <span class="c1"># ... counter packets 6 bytes 504 jump reject_to_wan ...</span>
 </code></pre></div>
 
-<p>In part 4 I'll do this formally from three positions (from the Internet, from a "compromised" device at home, and from a "compromised" server) and publish the results.</p>
+<p>In <a href="./secure-home-server-part-4-pentesting.html">part 4</a> I do this formally from three positions (from the Internet, from a "compromised" device at home, and from a "compromised" server) and publish the results.</p>
 <h2>Key takeaways</h2>
 <ol>
 <li><strong>Look at the real configuration before changing it.</strong> Versions change formats (<code>/24</code> in OpenWrt 25.12).</li>

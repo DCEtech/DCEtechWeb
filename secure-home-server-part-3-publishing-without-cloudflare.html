@@ -104,7 +104,7 @@
 <li><a href="./secure-home-server-part-1-segmented-network.html">Network segmentation with a Raspberry Pi and OpenWrt</a></li>
 <li><a href="./secure-home-server-part-2-server-hardening.html">Hardening the server</a></li>
 <li><strong>Publishing without Cloudflare</strong> (this post)</li>
-<li>Pentesting: attacking my own setup and publishing the results (coming soon)</li>
+<li><a href="./secure-home-server-part-4-pentesting.html">Pentesting: attacking my own setup and publishing the results</a></li>
 </ol>
 <h2>Why not Cloudflare's proxy?</h2>
 <p>The usual advice is "put it behind Cloudflare": the proxy (orange cloud) hides your IP and absorbs attacks, and Cloudflare Tunnel doesn't even need open ports.</p>
@@ -286,7 +286,7 @@ sudo<span class="w"> </span>nmap<span class="w"> </span>-Pn<span class="w"> </sp
 <li><strong>JSON logs</strong>, for CrowdSec and GoAccess later.</li>
 </ul>
 <p><code>reverse_proxy</code> handles WebSockets and the <code>X-Forwarded-*</code> headers that Odoo's <code>proxy_mode</code> expects.</p>
-<p>One subtlety I only caught later, by scanning my own site: the headers above don't apply to the <code>401</code> that <code>basic_auth</code> returns, because removing a header (<code>-Server</code>) makes Caddy postpone the whole <code>header</code> block until the normal response is written, and an error takes a different path. If you want HSTS on that first response too, repeat the headers inside a <code>handle_errors</code> block, as I'll show in part 4.</p>
+<p>One subtlety I only caught later, by scanning my own site: the headers above don't apply to the <code>401</code> that <code>basic_auth</code> returns, because removing a header (<code>-Server</code>) makes Caddy postpone the whole <code>header</code> block until the normal response is written, and an error takes a different path. If you want HSTS on that first response too, repeat the headers inside a <code>handle_errors</code> block, as I show in <a href="./secure-home-server-part-4-pentesting.html">part 4</a>.</p>
 <h3>More sites, same door</h3>
 <p>Adding a site is one more block in the same Caddyfile. The business Odoo, which serves both the public website and the ERP, looks like this:</p>
 <div class="highlight"><pre><span></span><code>www.business.example {
@@ -329,7 +329,7 @@ business.example {
 <li><strong>The database isn't published at all.</strong> Odoo reaches it over the Compose project's internal network.</li>
 <li><strong>Multiple workers</strong> mean the WebSocket lives on a separate port, hence the second <code>reverse_proxy</code>.</li>
 </ul>
-<p>The big difference from the private app: <strong>a public website can't sit behind <code>basic_auth</code>.</strong> Visitors, the contact form and, one day, clients' links to invoices and quotes all have to work without a password prompt. And since the same Odoo serves the website and the ERP, its back-office login is reachable on the public domain too. So that login needs layers of its own: two-factor authentication, and CrowdSec to ban repeated failed attempts. I'll put that ban to the test in part 4.</p>
+<p>The big difference from the private app: <strong>a public website can't sit behind <code>basic_auth</code>.</strong> Visitors, the contact form and, one day, clients' links to invoices and quotes all have to work without a password prompt. And since the same Odoo serves the website and the ERP, its back-office login is reachable on the public domain too. So that login needs layers of its own: two-factor authentication, and CrowdSec to ban repeated failed attempts. I put that ban to the test in <a href="./secure-home-server-part-4-pentesting.html">part 4</a>.</p>
 <p>The separation goes beyond the proxy. Each site has its own domain, DNS provider, instance, database and logs. If the business ever has to move elsewhere, nothing personal is tangled inside it. The business domain also has its own DDNS updater: the same pattern as below, talking to its DNS provider's API.</p>
 <p>Client demos go through the same door too: one more subdomain, with its own certificate and protections. No private tunnels that skip the Pi.</p>
 <h2>Step 6: The "static" IP that wasn't</h2>
@@ -582,7 +582,7 @@ sudo<span class="w"> </span>tee<span class="w"> </span>/etc/ddns/cloudflare.env<
 </tr>
 <tr>
 <td>An attacker brute-forces an Odoo login</td>
-<td>Private app: basic auth first, then Odoo's login with 2FA. Business site: Odoo's login with 2FA, plus CrowdSec, which bans repeated failures.</td>
+<td>Private app: basic auth first, then Odoo's login with 2FA. Business site: Odoo's login with 2FA, plus CrowdSec, which bans repeated failures (tested in <a href="./secure-home-server-part-4-pentesting.html">part 4</a>).</td>
 </tr>
 </tbody>
 </table>
@@ -603,9 +603,9 @@ sudo<span class="w"> </span>tee<span class="w"> </span>/etc/ddns/cloudflare.env<
 <li><strong>Backups I've actually restored</strong>: nightly and verified on the server, plus a weekly encrypted copy pulled by another machine through a read-only SSH user.</li>
 <li><strong>CrowdSec</strong>, reading both Caddy's and Odoo's logs.</li>
 </ul>
-<p>I'll go into the details in part 4.</p>
+<p>The details are in <a href="./secure-home-server-part-4-pentesting.html">part 4</a>.</p>
 <h2>What's next</h2>
-<p>In <strong>part 4</strong> I switch sides: port scans, TLS checks, brute force against the business login (does anything actually stop me?) and a hunt for anything I forgot to close, with the results published.</p>
+<p>In <strong><a href="./secure-home-server-part-4-pentesting.html">part 4</a></strong> I switch sides: port scans, TLS checks, brute force against the business login (does anything actually stop me?) and a hunt for anything I forgot to close, with the results published.</p>
   </div><!-- /.entry-content -->
 </section>
            </div>
